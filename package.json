@@ -12,6 +12,7 @@
     "url": "git+https://github.com/ahsansarwani/neptra.git"
   },
   "keywords": [],
+  "license": "MIT",
   "bugs": {
     "url": "https://github.com/ahsansarwani/neptra/issues"
   },
