@@ -1,0 +1,27 @@
+{
+  "name": "neptra",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "hardhat test",
+    "compile": "hardhat compile"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ahsansarwani/neptra.git"
+  },
+  "keywords": [],
+  "bugs": {
+    "url": "https://github.com/ahsansarwani/neptra/issues"
+  },
+  "homepage": "https://github.com/ahsansarwani/neptra#readme",
+  "dependencies": {
+    "@openzeppelin/contracts": "^4.9.6"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^4.0.0",
+    "dotenv": "^16.6.1",
+    "hardhat": "^2.30.0"
+  }
+}
