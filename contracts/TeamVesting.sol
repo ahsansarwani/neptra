@@ -2,7 +2,8 @@
 pragma solidity ^0.8.24;
 
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import "@openzeppelin/contracts/access/Ownable.sol";
+import "@openzeppelin/contracts/security/ReentrancyGuard.sol";
+import "@openzeppelin/contracts/access/Ownable2Step.sol";
 
 /**
  * @title TeamVesting
@@ -13,10 +14,16 @@ import "@openzeppelin/contracts/access/Ownable.sol";
  * vested (but unclaimed) tokens at any time. Unvested tokens remain locked.
  *
  * Roles:
- * - owner: can revoke/forfeit unvested tokens back to the treasury (emergency)
+ * - owner: can revoke unvested tokens back to the treasury (emergency only)
  * - beneficiary: claims vested tokens
+ *
+ * Security notes:
+ * - Use a multisig as owner for production deployments.
+ * - revoke() is irreversible and confiscates all unvested tokens.
+ * - claim() is protected against reentrancy.
+ * - start time must not be in the past (more than 1 day tolerance).
  */
-contract TeamVesting is Ownable {
+contract TeamVesting is ReentrancyGuard, Ownable2Step {
     IERC20 public immutable token;
     address public immutable beneficiary;
     uint256 public immutable start;
@@ -24,11 +31,11 @@ contract TeamVesting is Ownable {
     uint256 public immutable cliff;      // cliff period in seconds
     uint256 public immutable totalAmount;
 
-uint256 public released; // cumulative amount already released to beneficiary
-bool public revoked; // set true when unvested tokens are revoked back to owner
+    uint256 public released; // cumulative amount already released to beneficiary
+    bool public revoked;     // set true when unvested tokens are revoked back to owner
 
-event Released(uint256 amount);
-event Revoked(uint256 amount);
+    event Released(address indexed beneficiary, uint256 amount);
+    event Revoked(address indexed owner, uint256 amount);
 
     constructor(
         IERC20 _token,
@@ -37,11 +44,14 @@ event Revoked(uint256 amount);
         uint256 _duration,
         uint256 _cliff,
         uint256 _totalAmount
-    ) {
+    ) Ownable2Step() {
+        require(address(_token) != address(0), "TeamVesting: zero token");
         require(_beneficiary != address(0), "TeamVesting: zero beneficiary");
         require(_duration > 0, "TeamVesting: zero duration");
         require(_cliff <= _duration, "TeamVesting: cliff exceeds duration");
         require(_totalAmount > 0, "TeamVesting: zero amount");
+        // start must not be more than 1 day in the past
+        require(_start >= block.timestamp - 1 days, "TeamVesting: start too far in the past");
 
         token = _token;
         beneficiary = _beneficiary;
@@ -52,7 +62,7 @@ event Revoked(uint256 amount);
     }
 
     /**
-     * @dev Returns the total vested amount as of `time` (default: now).
+     * @dev Returns the total vested amount as of `time`.
      */
     function vested(uint256 time) public view virtual returns (uint256) {
         if (time < start) return 0;
@@ -71,35 +81,37 @@ event Revoked(uint256 amount);
      */
     function claimable() public view returns (uint256) {
         if (revoked) return 0;
-        return vested() - released;
+        uint256 v = vested();
+        return v > released ? v - released : 0;
     }
 
     /**
      * @dev Claims vested tokens. Transfers claimable amount to beneficiary.
-     * Reverts if the vesting has been revoked.
+     * Reverts if the vesting has been revoked or nothing is claimable.
      */
-    function claim() public {
+    function claim() public nonReentrant {
         require(msg.sender == beneficiary, "TeamVesting: only beneficiary");
         require(!revoked, "TeamVesting: revoked");
         uint256 amount = claimable();
         require(amount > 0, "TeamVesting: nothing claimable");
         released += amount;
         token.transfer(beneficiary, amount);
-        emit Released(amount);
+        emit Released(beneficiary, amount);
     }
 
     /**
      * @dev Revokes all unvested tokens, transferring them back to the owner.
-     * After revocation, no further claims are possible. Owner-only.
+     * After revocation, no further claims are possible. Irreversible.
+     * Owner-only.
      */
-    function revoke() public onlyOwner {
+    function revoke() public onlyOwner nonReentrant {
         require(!revoked, "TeamVesting: already revoked");
-        uint256 unvested = totalAmount - vested();
-        require(unvested > 0, "TeamVesting: nothing to revoke");
+        uint256 unvestedAmount = totalAmount - vested();
+        require(unvestedAmount > 0, "TeamVesting: nothing to revoke");
         revoked = true;
         released = totalAmount;
-        token.transfer(owner(), unvested);
-        emit Revoked(unvested);
+        token.transfer(owner(), unvestedAmount);
+        emit Revoked(owner(), unvestedAmount);
     }
 
     /**
